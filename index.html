@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>마음모아 녹음 창</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px;box-sizing:border-box;background:#FFF8F1;color:#1E293B;font-family:'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;text-align:center;word-break:keep-all}
+h1{margin:0;font-size:28px;color:#9A3412}
+p{margin:0;font-size:17px;line-height:1.5}
+button,a.btn{min-height:56px;padding:0 24px;border-radius:16px;border:2px solid #CBD5E1;background:#fff;color:#1E293B;font:700 18px/1.2 inherit;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2px}
+#rec{border-color:#DC2626;color:#DC2626}#rec.on{background:#DC2626;color:#fff}
+#send{background:#C2410C;border-color:#C2410C;color:#fff}
+[hidden]{display:none!important}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+</style>
+</head>
+<body>
+<h1 id="title">목소리 녹음</h1>
+<p id="msg" role="status">녹음하기를 누르고 말해 주세요. 60초까지 녹음돼요.</p>
+<button id="rec">녹음하기</button>
+<audio id="play" controls hidden></audio>
+<div class="row" id="after" hidden>
+  <button id="send">이 목소리 저장하기</button>
+  <a class="btn" id="down" download="목소리.wav" hidden>파일로 내려받기</a>
+</div>
+<button id="close" hidden>창 닫기</button>
+<script>
+// 이 페이지는 녹음만 합니다. 목소리를 이 주소의 서버로 보내거나 저장하지 않고,
+// 이 창을 연 마음모아 앱 화면에만 넘겨줍니다.
+(function () {
+  var RATE = 24000, MAX_SEC = 60;
+  var $ = function (id) { return document.getElementById(id); };
+  var app = null, wav = null, recorder = null, timer = null;
+
+  function say(t) { $('msg').textContent = t; }
+  function fromApp(e) {
+    return window.opener && e.source === window.opener &&
+      /^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin);
+  }
+  window.addEventListener('message', function (e) {
+    if (!fromApp(e) || !e.data) return;
+    if (e.data.t === 'mm-hello') {
+      app = { origin: e.origin, nonce: e.data.nonce };
+      $('title').textContent = '“' + String(e.data.label).slice(0, 20) + '” 목소리 녹음';
+      showSend();
+    } else if (app && e.data.nonce === app.nonce && e.data.t === 'mm-saved') {
+      say('저장했어요. 창을 닫아도 돼요.'); $('close').hidden = false; $('rec').hidden = false;
+    } else if (app && e.data.nonce === app.nonce && e.data.t === 'mm-failed') {
+      say('저장하지 못했어요. 다시 저장하거나 파일로 내려받아 주세요.');
+      $('send').disabled = false; $('down').hidden = false; $('rec').hidden = false;
+    }
+  });
+  if (window.opener) window.opener.postMessage({ t: 'mm-ready' }, '*');
+
+  function showSend() {
+    if (!wav) return;
+    $('after').hidden = false;
+    $('send').hidden = !app;
+    $('down').hidden = !!app;
+    if (!app) say('앱 화면과 연결되지 않았어요. 파일로 내려받은 뒤 앱의 “파일 올리기”에 올려 주세요.');
+  }
+
+  $('rec').onclick = async function () {
+    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+    $('after').hidden = $('play').hidden = $('close').hidden = true;
+    $('send').disabled = false;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { say('이 브라우저에서는 녹음할 수 없어요.'); return; }
+    var stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (err) {
+      say(err.name === 'NotAllowedError' ? '마이크 사용을 허용해야 녹음할 수 있어요.' : '마이크를 찾지 못했어요. (' + err.name + ')');
+      return;
+    }
+    var parts = [], left = MAX_SEC;
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = function (e) { if (e.data.size) parts.push(e.data); };
+    recorder.onstop = async function () {
+      clearInterval(timer);
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      $('rec').classList.remove('on'); $('rec').textContent = '다시 녹음하기';
+      try {
+        wav = await toWav(new Blob(parts, { type: recorder.mimeType }));
+        var url = URL.createObjectURL(wav);
+        $('play').src = url; $('play').hidden = false; $('down').href = url;
+        say('들어 보고 저장해 주세요.');
+        showSend();
+      } catch (err) { say('녹음한 소리를 바꾸지 못했어요. 다시 녹음해 주세요. (' + err.name + ')'); }
+    };
+    recorder.start();
+    $('rec').classList.add('on'); $('rec').textContent = '녹음 멈추기';
+    say('녹음하고 있어요. ' + left + '초 남았어요.');
+    timer = setInterval(function () {
+      left--; say('녹음하고 있어요. ' + left + '초 남았어요.');
+      if (left <= 0 && recorder.state === 'recording') recorder.stop();
+    }, 1000);
+  };
+
+  $('send').onclick = async function () {
+    $('send').disabled = true; $('rec').hidden = true;
+    say('저장하고 있어요. 창을 닫지 마세요.');
+    var buf = await wav.arrayBuffer();
+    window.opener.postMessage({ t: 'mm-audio', nonce: app.nonce, buf: buf }, app.origin);
+  };
+  $('close').onclick = function () { window.close(); };
+
+  // 기기마다 녹음 형식이 달라서, 어디서나 재생되는 WAV로 바꿉니다.
+  async function toWav(blob) {
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var src = await ctx.decodeAudioData(await blob.arrayBuffer());
+    ctx.close();
+    var off = new OfflineAudioContext(1, Math.max(1, Math.ceil(src.duration * RATE)), RATE);
+    var node = off.createBufferSource();
+    node.buffer = src; node.connect(off.destination); node.start();
+    var s = (await off.startRendering()).getChannelData(0);
+    var v = new DataView(new ArrayBuffer(44 + s.length * 2));
+    function text(at, t) { for (var i = 0; i < t.length; i++) v.setUint8(at + i, t.charCodeAt(i)); }
+    text(0, 'RIFF'); v.setUint32(4, 36 + s.length * 2, true); text(8, 'WAVEfmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    text(36, 'data'); v.setUint32(40, s.length * 2, true);
+    for (var i = 0; i < s.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s[i])) * 32767, true);
+    return new Blob([v], { type: 'audio/wav' });
+  }
+})();
+</script>
+</body>
+</html>
