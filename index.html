@@ -6,10 +6,14 @@
 <meta name="robots" content="noindex">
 <title>마음모아 녹음 창</title>
 <style>
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px;box-sizing:border-box;background:#FFF8F1;color:#1E293B;font-family:'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;text-align:center;word-break:keep-all}
-h1{margin:0;font-size:28px;color:#9A3412}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;padding:16px;overflow:auto;box-sizing:border-box;background:#FFF8F1;color:#1E293B;font-family:'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;text-align:center;word-break:keep-all}
+h1{margin:0;font-size:24px;color:#9A3412}
+/* 읽을 문장이 길면 이 칸만 스크롤되고, 녹음 버튼은 늘 화면에 보입니다. */
+#read{flex:0 1 auto;min-height:120px;overflow:auto;width:100%;max-width:760px;box-sizing:border-box;margin:0;padding:16px 18px;border-radius:16px;background:#F3EDF9;list-style:none;text-align:left;font-size:clamp(24px,6.6vw,34px);line-height:1.5;overflow-wrap:anywhere}
+#read li+li{margin-top:12px}#read.one{text-align:center;min-height:0}#read b{color:#6B21A8;margin-right:8px}
+h1,p,button,audio,.row{flex-shrink:0}
 p{margin:0;font-size:17px;line-height:1.5}
-button,a.btn{min-height:56px;padding:0 24px;border-radius:16px;border:2px solid #CBD5E1;background:#fff;color:#1E293B;font:700 18px/1.2 inherit;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+button,a.btn{min-height:56px;padding:0 24px;border-radius:16px;border:2px solid #CBD5E1;background:#fff;color:#1E293B;font-family:inherit;font-weight:700;font-size:20px;line-height:1.2;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
 button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2px}
 #rec{border-color:#DC2626;color:#DC2626}#rec.on{background:#DC2626;color:#fff}
 #send{background:#C2410C;border-color:#C2410C;color:#fff}
@@ -19,7 +23,8 @@ button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2p
 </head>
 <body>
 <h1 id="title">목소리 녹음</h1>
-<p id="msg" role="status">녹음하기를 누르고 말해 주세요. 60초까지 녹음돼요.</p>
+<ol id="read" aria-label="읽을 문장" tabindex="0" hidden></ol>
+<p id="msg" role="status">녹음하기를 누르고 말해 주세요. 2분까지 녹음돼요.</p>
 <button id="rec">녹음하기</button>
 <audio id="play" controls hidden></audio>
 <div class="row" id="after" hidden>
@@ -29,9 +34,10 @@ button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2p
 <button id="close" hidden>창 닫기</button>
 <script>
 // 이 페이지는 녹음만 합니다. 목소리를 이 주소의 서버로 보내거나 저장하지 않고,
-// 이 창을 연 마음모아 앱 화면에만 넘겨줍니다.
+// 이 창을 연 마음모아 앱 화면에만 넘겨줍니다. 읽을 문장도 앱 화면에서 바로 받아
+// 보여 주기만 하고, 주소에 넣거나 저장하거나 보내지 않습니다.
 (function () {
-  var RATE = 24000, MAX_SEC = 60;
+  var MAX_SEC = 120;
   var $ = function (id) { return document.getElementById(id); };
   var app = null, wav = null, recorder = null, timer = null;
 
@@ -45,6 +51,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2p
     if (e.data.t === 'mm-hello') {
       app = { origin: e.origin, nonce: e.data.nonce };
       $('title').textContent = '“' + String(e.data.label).slice(0, 20) + '” 목소리 녹음';
+      showLines(e.data.read, e.data.num);
       showSend();
     } else if (app && e.data.nonce === app.nonce && e.data.t === 'mm-saved') {
       say('저장했어요. 창을 닫아도 돼요.'); $('close').hidden = false; $('rec').hidden = false;
@@ -54,6 +61,16 @@ button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2p
     }
   });
   if (window.opener) window.opener.postMessage({ t: 'mm-ready' }, '*');
+
+  function showLines(list, num) {
+    list = Array.isArray(list) ? list.slice(0, 30) : [];
+    var box = $('read'); box.textContent = ''; box.hidden = !list.length; box.className = list.length === 1 ? 'one' : '';
+    list.forEach(function (t, i) {
+      var li = document.createElement('li');
+      if (num && i < 3) { var b = document.createElement('b'); b.textContent = '①②③'[i]; li.append(b); }
+      li.append(String(t).slice(0, 700)); box.append(li);
+    });
+  }
 
   function showSend() {
     if (!wav) return;
@@ -111,6 +128,8 @@ button:focus-visible,a:focus-visible{outline:3px solid #2563EB;outline-offset:2p
     var ctx = new (window.AudioContext || window.webkitAudioContext)();
     var src = await ctx.decodeAudioData(await blob.arrayBuffer());
     ctx.close();
+    // 길게 녹음하면 파일이 커지지 않게 음질을 조금 낮춥니다.
+    var RATE = src.duration > 80 ? 16000 : 24000;
     var off = new OfflineAudioContext(1, Math.max(1, Math.ceil(src.duration * RATE)), RATE);
     var node = off.createBufferSource();
     node.buffer = src; node.connect(off.destination); node.start();
